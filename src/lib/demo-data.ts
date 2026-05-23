@@ -141,11 +141,14 @@ export const demoRecommendations: RecommendationItem[] = [
   makeRecommendation("rec-book-1", "旧书", "无酸纸书衣", "¥45"),
 ];
 
-export function buildDemoMe(notes: MemoryNote[]): MeResponse {
-  const myNotes = notes.filter((note) => note.author.id === defaultDemoUser.id);
+export function buildDemoMe(
+  notes: MemoryNote[],
+  currentUser: UserSummary = defaultDemoUser,
+): MeResponse {
+  const myNotes = notes.filter((note) => note.author.id === currentUser.id);
   return {
     user: {
-      ...defaultDemoUser,
+      ...currentUser,
       notes: myNotes.map((note) => ({
         id: note.id,
         title: note.title,

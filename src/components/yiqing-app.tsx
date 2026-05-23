@@ -9,6 +9,8 @@ import {
   ChevronRight,
   Gift,
   Heart,
+  LogIn,
+  LogOut,
   MessageCircle,
   Package,
   PenLine,
@@ -31,14 +33,24 @@ import {
   demoRecommendations,
   initialDemoNotes,
 } from "@/lib/demo-data";
-import type { MeResponse, MemoryNote, NoteComment, RecommendationItem } from "@/lib/types";
+import type {
+  MeResponse,
+  MemoryNote,
+  NoteComment,
+  RecommendationItem,
+  UserSummary,
+} from "@/lib/types";
 
 type Tab = "market" | "publish" | "me";
 type AiState = "idle" | "loading" | "ready" | "blocked";
 type PublishMode = "manual" | "ai";
+type AuthMode = "login" | "register";
+type DemoAccount = UserSummary & { password: string };
 
 const categories = ["胶片相机", "腕表", "茶器", "旧书", "饰品", "玩具", "未分类"];
 const demoStorageKey = "yiqingji-demo-notes-v1";
+const authUsersKey = "yiqingji-auth-users-v1";
+const authSessionKey = "yiqingji-auth-session-v1";
 
 const emptyPublish = {
   itemName: "",
@@ -53,6 +65,13 @@ const emptyPublish = {
 export function YiqingApp() {
   const [activeTab, setActiveTab] = useState<Tab>("market");
   const [demoMode, setDemoMode] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
+  const [authForm, setAuthForm] = useState({
+    handle: "",
+    name: "",
+    password: "",
+  });
   const [notes, setNotes] = useState<MemoryNote[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [selectedNote, setSelectedNote] = useState<MemoryNote | null>(null);
@@ -76,7 +95,7 @@ export function YiqingApp() {
 
   async function loadMe() {
     if (demoMode) {
-      setMe(buildDemoMe(notes));
+      setMe(buildDemoMe(notes, currentUser ?? defaultDemoUser));
       return;
     }
 
@@ -91,6 +110,7 @@ export function YiqingApp() {
 
     async function boot() {
       const publicDemo = isPublicDemoHost();
+      const sessionUser = readSessionUser();
       if (publicDemo) {
         await Promise.resolve();
         const saved = window.localStorage.getItem(demoStorageKey);
@@ -100,8 +120,9 @@ export function YiqingApp() {
 
         if (!cancelled) {
           setDemoMode(true);
+          setCurrentUser(sessionUser);
           setNotes(demoNotes);
-          setMe(buildDemoMe(demoNotes));
+          setMe(sessionUser ? buildDemoMe(demoNotes, sessionUser) : null);
           setLoading(false);
         }
         return;
@@ -115,6 +136,7 @@ export function YiqingApp() {
       const meData = meResponse.ok ? ((await meResponse.json()) as MeResponse) : null;
 
       if (!cancelled) {
+        setCurrentUser(sessionUser);
         setNotes(notesData.notes);
         setMe(meData);
         setLoading(false);
@@ -195,10 +217,70 @@ export function YiqingApp() {
 
   function commitDemoNotes(nextNotes: MemoryNote[], selectedId?: string) {
     setNotes(nextNotes);
-    setMe(buildDemoMe(nextNotes));
+    setMe(buildDemoMe(nextNotes, currentUser ?? defaultDemoUser));
     if (selectedId) {
       setSelectedNote(nextNotes.find((note) => note.id === selectedId) ?? null);
     }
+  }
+
+  function handleAuth(event: FormEvent) {
+    event.preventDefault();
+    const handle = normalizeHandle(authForm.handle);
+    const password = authForm.password.trim();
+    const name = authForm.name.trim();
+
+    if (!handle || !password || (authMode === "register" && !name)) {
+      flash("请填写完整账号信息");
+      return;
+    }
+
+    const accounts = readAccounts();
+    if (authMode === "login") {
+      const account = accounts.find(
+        (candidate) =>
+          candidate.handle === handle && candidate.password === password,
+      );
+      if (!account) {
+        flash("账号或密码不正确");
+        return;
+      }
+      signIn(account);
+      return;
+    }
+
+    if (accounts.some((account) => account.handle === handle)) {
+      flash("这个账号名已被使用");
+      return;
+    }
+
+    const account: DemoAccount = {
+      id: `user-${handle}`,
+      name,
+      handle,
+      password,
+      bio: "刚来到忆青集，正在整理自己的旧物故事。",
+      avatarUrl: `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(name)}`,
+    };
+    writeAccounts([...accounts, account]);
+    signIn(account);
+  }
+
+  function signIn(account: DemoAccount | UserSummary) {
+    const user = stripPassword(account);
+    writeSessionUser(user);
+    setCurrentUser(user);
+    setMe(demoMode ? buildDemoMe(notes, user) : me);
+    setAuthForm({ handle: "", name: "", password: "" });
+    flash(`欢迎回来，${user.name}`);
+  }
+
+  function signOut() {
+    window.localStorage.removeItem(authSessionKey);
+    setCurrentUser(null);
+    setMe(null);
+    setSelectedNote(null);
+    setActiveTab("market");
+    flash("已退出登录");
   }
 
   async function openNoteById(noteId: string) {
@@ -283,12 +365,16 @@ export function YiqingApp() {
     }
 
     if (demoMode) {
+      if (!currentUser) {
+        flash("请先登录");
+        return;
+      }
       const comment: NoteComment = {
         id: `comment-${Date.now()}`,
         parentId: replyTarget?.id ?? null,
         body: commentText.trim(),
         createdAt: new Date().toISOString(),
-        author: defaultDemoUser,
+        author: currentUser,
       };
       const nextNotes = notes.map((note) =>
         note.id === selectedNote.id
@@ -383,6 +469,11 @@ export function YiqingApp() {
     event.preventDefault();
     setPublishing(true);
     if (demoMode) {
+      if (!currentUser) {
+        flash("请先登录");
+        setPublishing(false);
+        return;
+      }
       if (
         !publishForm.title ||
         !publishForm.story ||
@@ -411,7 +502,7 @@ export function YiqingApp() {
           imageUrl: publishForm.imageUrl,
           condition: publishForm.condition || null,
         },
-        author: defaultDemoUser,
+        author: currentUser,
         comments: [],
         likeCount: 0,
         favoriteCount: 0,
@@ -461,6 +552,20 @@ export function YiqingApp() {
       return <LoadingView />;
     }
 
+    if (!currentUser) {
+      return (
+        <AuthView
+          form={authForm}
+          mode={authMode}
+          onChange={(key, value) =>
+            setAuthForm((form) => ({ ...form, [key]: value }))
+          }
+          onModeChange={setAuthMode}
+          onSubmit={handleAuth}
+        />
+      );
+    }
+
     if (selectedNote) {
       return (
         <DetailView
@@ -505,7 +610,14 @@ export function YiqingApp() {
     }
 
     if (activeTab === "me") {
-      return <MeView me={me} onOpenNote={openNoteById} onRefresh={loadMe} />;
+      return (
+        <MeView
+          me={me}
+          onLogout={signOut}
+          onOpenNote={openNoteById}
+          onRefresh={loadMe}
+        />
+      );
     }
 
     return (
@@ -601,6 +713,88 @@ function BottomNav({
         );
       })}
     </nav>
+  );
+}
+
+function AuthView({
+  form,
+  mode,
+  onChange,
+  onModeChange,
+  onSubmit,
+}: {
+  form: { handle: string; name: string; password: string };
+  mode: AuthMode;
+  onChange: (key: "handle" | "name" | "password", value: string) => void;
+  onModeChange: (mode: AuthMode) => void;
+  onSubmit: (event: FormEvent) => void;
+}) {
+  const registering = mode === "register";
+
+  return (
+    <div className="flex min-h-[68vh] items-center">
+      <form
+        className="w-full space-y-4 rounded-md border border-black/10 bg-[#fffaf0] p-4 shadow-xl shadow-teal-950/10"
+        onSubmit={onSubmit}
+      >
+        <div>
+          <p className="text-sm text-[var(--muted)]">登录后再发布、点赞和评论</p>
+          <h2 className="mt-1 text-3xl font-semibold">
+            {registering ? "创建账号" : "欢迎回来"}
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-2 rounded-md border border-black/10 bg-white/55 p-1">
+          <button
+            className={`rounded px-3 py-2 text-sm font-medium ${!registering ? "bg-[var(--green)] text-white" : "text-[var(--muted)]"}`}
+            onClick={() => onModeChange("login")}
+            type="button"
+          >
+            登录
+          </button>
+          <button
+            className={`rounded px-3 py-2 text-sm font-medium ${registering ? "bg-[var(--green)] text-white" : "text-[var(--muted)]"}`}
+            onClick={() => onModeChange("register")}
+            type="button"
+          >
+            注册
+          </button>
+        </div>
+
+        {registering ? (
+          <input
+            className="field"
+            onChange={(event) => onChange("name", event.target.value)}
+            placeholder="昵称"
+            value={form.name}
+          />
+        ) : null}
+        <input
+          className="field"
+          onChange={(event) => onChange("handle", event.target.value)}
+          placeholder="账号名，例如 qing.memory"
+          value={form.handle}
+        />
+        <input
+          className="field"
+          onChange={(event) => onChange("password", event.target.value)}
+          placeholder="密码"
+          type="password"
+          value={form.password}
+        />
+
+        {!registering ? (
+          <p className="rounded-md bg-white/60 p-3 text-sm leading-6 text-[var(--muted)]">
+            演示账号：`qing.memory` / `123456`。也可以注册自己的账号。
+          </p>
+        ) : null}
+
+        <button className="primary-button" type="submit">
+          <LogIn size={18} />
+          {registering ? "注册并进入" : "登录"}
+        </button>
+      </form>
+    </div>
   );
 }
 
@@ -999,10 +1193,12 @@ function PublishView({
 
 function MeView({
   me,
+  onLogout,
   onOpenNote,
   onRefresh,
 }: {
   me: MeResponse | null;
+  onLogout: () => void;
   onOpenNote: (noteId: string) => void;
   onRefresh: () => void;
 }) {
@@ -1019,9 +1215,14 @@ function MeView({
           <p className="text-sm text-[var(--muted)]">@{me.user.handle}</p>
           <p className="mt-1 text-sm leading-5 text-[var(--ink-soft)]">{me.user.bio}</p>
         </div>
-        <button className="round-button" onClick={onRefresh} title="刷新" type="button">
-          <RefreshCw size={17} />
-        </button>
+        <div className="flex flex-col gap-2">
+          <button className="round-button" onClick={onRefresh} title="刷新" type="button">
+            <RefreshCw size={17} />
+          </button>
+          <button className="round-button" onClick={onLogout} title="退出登录" type="button">
+            <LogOut size={17} />
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-2">
@@ -1252,4 +1453,74 @@ function makeClientTitle(itemName: string, category: string, story: string) {
     玩具: `${itemName}还记得小时候`,
   };
   return titles[category] ?? `${itemName}的下一段故事`;
+}
+
+function readAccounts(): DemoAccount[] {
+  const fallback: DemoAccount[] = [
+    {
+      ...defaultDemoUser,
+      password: "123456",
+    },
+  ];
+
+  if (typeof window === "undefined") {
+    return fallback;
+  }
+
+  const saved = window.localStorage.getItem(authUsersKey);
+  if (!saved) {
+    window.localStorage.setItem(authUsersKey, JSON.stringify(fallback));
+    return fallback;
+  }
+
+  try {
+    const parsed = JSON.parse(saved) as DemoAccount[];
+    const hasDefault = parsed.some(
+      (account) => account.handle === defaultDemoUser.handle,
+    );
+    return hasDefault ? parsed : [...fallback, ...parsed];
+  } catch {
+    window.localStorage.setItem(authUsersKey, JSON.stringify(fallback));
+    return fallback;
+  }
+}
+
+function writeAccounts(accounts: DemoAccount[]) {
+  window.localStorage.setItem(authUsersKey, JSON.stringify(accounts));
+}
+
+function readSessionUser() {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  const saved = window.localStorage.getItem(authSessionKey);
+  if (!saved) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(saved) as UserSummary;
+  } catch {
+    window.localStorage.removeItem(authSessionKey);
+    return null;
+  }
+}
+
+function writeSessionUser(user: UserSummary) {
+  window.localStorage.setItem(authSessionKey, JSON.stringify(user));
+}
+
+function stripPassword(account: DemoAccount | UserSummary): UserSummary {
+  return {
+    id: account.id,
+    name: account.name,
+    handle: account.handle,
+    bio: account.bio,
+    avatarUrl: account.avatarUrl,
+  };
+}
+
+function normalizeHandle(handle: string) {
+  return handle.trim().replace(/^@/, "").toLowerCase();
 }
