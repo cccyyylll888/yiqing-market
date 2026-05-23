@@ -1,0 +1,6 @@
+{
+  "buildCommand": "DATABASE_URL=file:./dev.db npx prisma generate && next build",
+  "env": {
+    "DATABASE_URL": "file:./dev.db"
+  }
+}

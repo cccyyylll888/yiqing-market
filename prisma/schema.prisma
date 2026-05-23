@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id         String      @id @default(cuid())
+  name       String
+  handle     String      @unique
+  bio        String
+  avatarUrl  String
+  createdAt  DateTime    @default(now())
+  items      Item[]      @relation("OwnedItems")
+  notes      Note[]      @relation("AuthoredNotes")
+  comments   Comment[]
+  likes      Like[]
+  favorites  Favorite[]
+  viewEvents ViewEvent[]
+}
+
+model Item {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  category  String
+  imageUrl  String
+  condition String?
+  createdAt DateTime @default(now())
+  owner     User     @relation("OwnedItems", fields: [ownerId], references: [id], onDelete: Cascade)
+  note      Note?
+
+  @@index([category])
+  @@index([ownerId])
+}
+
+model Note {
+  id        String      @id @default(cuid())
+  itemId    String      @unique
+  authorId  String
+  title     String
+  story     String
+  copy      String
+  status    String      @default("PUBLISHED")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  item      Item        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  author    User        @relation("AuthoredNotes", fields: [authorId], references: [id], onDelete: Cascade)
+  comments  Comment[]
+  likes     Like[]
+  favorites Favorite[]
+  viewEvents ViewEvent[]
+
+  @@index([authorId])
+  @@index([createdAt])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  noteId    String
+  authorId  String
+  parentId  String?
+  body      String
+  createdAt DateTime @default(now())
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent    Comment? @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   Comment[] @relation("CommentReplies")
+
+  @@index([noteId])
+  @@index([authorId])
+  @@index([parentId])
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  noteId    String
+  userId    String
+  createdAt DateTime @default(now())
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, userId])
+  @@index([userId])
+}
+
+model Favorite {
+  id        String   @id @default(cuid())
+  noteId    String
+  userId    String
+  createdAt DateTime @default(now())
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, userId])
+  @@index([userId])
+}
+
+model ViewEvent {
+  id                       String   @id @default(cuid())
+  noteId                   String
+  userId                   String
+  itemCategory             String
+  durationMs               Int
+  triggeredRecommendation  Boolean  @default(false)
+  createdAt                DateTime @default(now())
+  note                     Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([noteId])
+  @@index([userId])
+  @@index([itemCategory])
+}
+
+model RecommendationItem {
+  id        String   @id @default(cuid())
+  category  String
+  title     String
+  price     String
+  imageUrl  String
+  sourceUrl String
+  reason    String
+  createdAt DateTime @default(now())
+
+  @@index([category])
+}

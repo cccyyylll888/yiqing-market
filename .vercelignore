@@ -1,0 +1,6 @@
+.env
+.env.*
+next-dev*.log
+public-tunnel*.log
+prisma/dev.db*
+public/uploads
