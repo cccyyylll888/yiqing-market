@@ -237,10 +237,33 @@ export function YiqingApp() {
       setAiMessage("请先上传物件图片，再让 AI 生成初稿。");
       return;
     }
-    const draft = makeClientAiDraft(publishForm);
-    setPublishForm((form) => ({ ...form, ...draft }));
+
+    const response = await fetch("/api/ai/draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(publishForm),
+    });
+    const data = (await response.json()) as { message?: string };
+    if (!response.ok) {
+      setAiState("blocked");
+      setAiMessage(data.message ?? "请先上传图片，再生成笔记。");
+      return;
+    }
+
+    const draft = data as Partial<typeof emptyPublish> & { message?: string };
+    setPublishForm((form) => ({
+      ...form,
+      itemName: draft.itemName || form.itemName,
+      category: draft.category || form.category,
+      condition: draft.condition || form.condition,
+      title: draft.title || form.title,
+      story: draft.story || form.story,
+      copy: draft.copy || form.copy,
+      coverImageUrl: draft.coverImageUrl || form.coverImageUrl,
+      coverPrompt: draft.coverPrompt || form.coverPrompt,
+    }));
     setAiState("ready");
-    setAiMessage("AI 已根据图片和已填写信息生成初稿，可继续手动修改。");
+    setAiMessage(draft.message ?? "AI 已生成初稿，可继续修改。");
   }
 
   async function publishNote(event: FormEvent) {
@@ -1046,71 +1069,4 @@ function fileToDataUrl(file: File) {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-}
-
-function makeClientAiDraft(form: typeof emptyPublish) {
-  const itemName = form.itemName || inferClientItemName(form.category);
-  const story =
-    form.story ||
-    `这件${itemName}被重新拍下时，像从抽屉深处醒了一次。它可能并不昂贵，却带着被人使用、保存和惦记过的痕迹。`;
-  const title = form.title || makeClientTitle(itemName, form.category, story);
-  const copy =
-    form.copy ||
-    `${itemName}有一种旧物才有的安静感。${story.slice(0, 42)}${
-      story.length > 42 ? "..." : ""
-    } 如果它继续流转，希望下一位拥有者也能把这段记忆温柔接住。`;
-  const coverPrompt = makeComicPrompt({
-    itemName,
-    category: form.category || "未分类",
-    story,
-    copy,
-  });
-  const coverImageUrl = makeComicCoverImage({
-    itemName,
-    category: form.category || "未分类",
-    story,
-    copy,
-  });
-
-  return {
-    itemName,
-    category: form.category || "未分类",
-    condition: form.condition || "保存完整，细节待补充",
-    title,
-    story,
-    copy,
-    coverImageUrl,
-    coverPrompt,
-  };
-}
-
-function inferClientItemName(category: string) {
-  const names: Record<string, string> = {
-    胶片相机: "一台旧胶片相机",
-    腕表: "一块旧腕表",
-    茶器: "一只旧茶器",
-    旧书: "一本旧书",
-    饰品: "一件旧饰品",
-    玩具: "一个旧玩具",
-    未分类: "一件旧物",
-  };
-  return names[category] ?? "一件旧物";
-}
-
-function makeClientTitle(itemName: string, category: string, story: string) {
-  if (story.includes("雨")) {
-    return `${itemName}把雨声留了下来`;
-  }
-  if (story.includes("外公") || story.includes("奶奶")) {
-    return `${itemName}里的旧日家人`;
-  }
-  const titles: Record<string, string> = {
-    胶片相机: `${itemName}还在等下一次快门`,
-    腕表: `${itemName}比日子慢一点`,
-    茶器: `${itemName}盛着安静的光`,
-    旧书: `${itemName}替某个下午折了页`,
-    饰品: `${itemName}有被佩戴过的温度`,
-    玩具: `${itemName}还记得小时候`,
-  };
-  return titles[category] ?? `${itemName}的下一段故事`;
 }
