@@ -84,18 +84,23 @@ export function YiqingApp() {
   }
 
   useEffect(() => {
-    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setLoading(false);
+    }, 5000);
 
     async function boot() {
-      await Promise.resolve();
-      const saved = window.localStorage.getItem(demoStorageKey);
-      const demoNotes = saved
-        ? (JSON.parse(saved) as MemoryNote[])
-        : initialDemoNotes;
-
-      if (!cancelled) {
+      try {
+        const saved = window.localStorage.getItem(demoStorageKey);
+        const demoNotes = saved
+          ? (JSON.parse(saved) as MemoryNote[])
+          : initialDemoNotes;
         setNotes(demoNotes);
         setMe(buildDemoMe(demoNotes, defaultDemoUser));
+      } catch {
+        setNotes(initialDemoNotes);
+        setMe(buildDemoMe(initialDemoNotes, defaultDemoUser));
+      } finally {
+        window.clearTimeout(timer);
         setLoading(false);
       }
     }
@@ -103,7 +108,7 @@ export function YiqingApp() {
     boot();
 
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 

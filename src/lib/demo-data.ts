@@ -1,4 +1,5 @@
 import type { MeResponse, MemoryNote, RecommendationItem, UserSummary } from "@/lib/types";
+import { makeComicCoverImage, makeComicPrompt } from "@/lib/comic-cover";
 
 export const defaultDemoUser: UserSummary = {
   id: "default-user",
@@ -35,6 +36,12 @@ export const initialDemoNotes: MemoryNote[] = [
       "外公年轻时用这台相机给弄堂里的邻居拍照。小时候我只记得快门声很轻，像夏天窗帘被风拨了一下。",
     copy:
       "一台老海鸥，不只是一件器材。它记录过弄堂口的白衬衫、搪瓷杯上的热气，也记录过一个家庭把日子过得很郑重的方式。愿它去到还愿意慢慢对焦的人手里。",
+    ...makeDemoCoverProps(
+      "海鸥 4A 双反相机",
+      "胶片相机",
+      "外公年轻时用这台相机给弄堂里的邻居拍照。小时候我只记得快门声很轻，像夏天窗帘被风拨了一下。",
+      "一台老海鸥，不只是一件器材。它记录过弄堂口的白衬衫、搪瓷杯上的热气，也记录过一个家庭把日子过得很郑重的方式。愿它去到还愿意慢慢对焦的人手里。",
+    ),
     status: "PUBLISHED",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -63,6 +70,12 @@ export const initialDemoNotes: MemoryNote[] = [
       "这块表是我大学第一份兼职工资买的。它不准，常常慢三分钟，但那几年我反而觉得世界没有那么急。",
     copy:
       "银色表壳上有细碎的划痕，像时间留下的铅笔线。它不适合追秒针的人，却适合提醒你：迟一点抵达，也可以抵达。",
+    ...makeDemoCoverProps(
+      "旧银色机械表",
+      "腕表",
+      "这块表是我大学第一份兼职工资买的。它不准，常常慢三分钟，但那几年我反而觉得世界没有那么急。",
+      "银色表壳上有细碎的划痕，像时间留下的铅笔线。它不适合追秒针的人，却适合提醒你：迟一点抵达，也可以抵达。",
+    ),
     status: "PUBLISHED",
     createdAt: new Date(Date.now() - 86400000).toISOString(),
     updatedAt: new Date(Date.now() - 86400000).toISOString(),
@@ -88,6 +101,12 @@ export const initialDemoNotes: MemoryNote[] = [
       "搬家时只留下了这只杯子。它陪我熬过很多个下雨的夜晚，杯底的茶痕像很小的年轮。",
     copy:
       "它不是昂贵的茶器，却有被使用过的安静光泽。倒入热茶时，青色会变得更深，像旧巷子雨后的一小块天空。",
+    ...makeDemoCoverProps(
+      "青瓷茶杯",
+      "茶器",
+      "搬家时只留下了这只杯子。它陪我熬过很多个下雨的夜晚，杯底的茶痕像很小的年轮。",
+      "它不是昂贵的茶器，却有被使用过的安静光泽。倒入热茶时，青色会变得更深，像旧巷子雨后的一小块天空。",
+    ),
     status: "PUBLISHED",
     createdAt: new Date(Date.now() - 172800000).toISOString(),
     updatedAt: new Date(Date.now() - 172800000).toISOString(),
@@ -113,6 +132,12 @@ export const initialDemoNotes: MemoryNote[] = [
       "旧书摊上买到它时，里面夹着一张没有寄出的车票。后来我把它带回宿舍，在台灯下读了一个冬天。",
     copy:
       "纸页发黄，铅笔线很轻，像有人曾经在句子旁边停靠。适合继续被阅读，而不是继续躺在箱底。",
+    ...makeDemoCoverProps(
+      "1988 年诗集",
+      "旧书",
+      "旧书摊上买到它时，里面夹着一张没有寄出的车票。后来我把它带回宿舍，在台灯下读了一个冬天。",
+      "纸页发黄，铅笔线很轻，像有人曾经在句子旁边停靠。适合继续被阅读，而不是继续躺在箱底。",
+    ),
     status: "PUBLISHED",
     createdAt: new Date(Date.now() - 259200000).toISOString(),
     updatedAt: new Date(Date.now() - 259200000).toISOString(),
@@ -191,6 +216,18 @@ function makeComment(
     body,
     createdAt: new Date().toISOString(),
     author,
+  };
+}
+
+function makeDemoCoverProps(
+  itemName: string,
+  category: string,
+  story: string,
+  copy: string,
+) {
+  return {
+    coverImageUrl: makeComicCoverImage({ itemName, category, story, copy }),
+    coverPrompt: makeComicPrompt({ itemName, category, story, copy }),
   };
 }
 

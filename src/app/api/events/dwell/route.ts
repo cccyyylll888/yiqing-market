@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { DWELL_THRESHOLD_MS } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,31 @@ export async function POST(request: Request) {
   }
 
   const triggeredRecommendation = durationMs >= DWELL_THRESHOLD_MS;
+
+  const admin = createSupabaseAdminClient();
+  if (admin) {
+    const { data } = triggeredRecommendation
+      ? await admin
+          .from("recommendation_items")
+          .select("id, category, title, price, image_url, source_url, reason")
+          .eq("category", itemCategory)
+          .limit(3)
+      : { data: [] };
+
+    return NextResponse.json({
+      triggeredRecommendation,
+      thresholdMs: DWELL_THRESHOLD_MS,
+      recommendations: (data ?? []).map((item) => ({
+        id: item.id,
+        category: item.category,
+        title: item.title,
+        price: item.price,
+        imageUrl: item.image_url,
+        sourceUrl: item.source_url,
+        reason: item.reason,
+      })),
+    });
+  }
 
   const recommendations = triggeredRecommendation
     ? await prisma.recommendationItem.findMany({

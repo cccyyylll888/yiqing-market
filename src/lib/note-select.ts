@@ -1,4 +1,5 @@
 import { DEFAULT_USER_ID } from "@/lib/constants";
+import { makeComicCoverImage, makeComicPrompt } from "@/lib/comic-cover";
 
 export const noteInclude = {
   item: true,
@@ -16,6 +17,8 @@ export function shapeNote(note: {
   title: string;
   story: string;
   copy: string;
+  coverImageUrl: string;
+  coverPrompt: string;
   status: string;
   createdAt: Date;
   updatedAt: Date;
@@ -53,6 +56,22 @@ export function shapeNote(note: {
     title: note.title,
     story: note.story,
     copy: note.copy,
+    coverImageUrl:
+      note.coverImageUrl ||
+      makeComicCoverImage({
+        itemName: note.item.name,
+        category: note.item.category,
+        story: note.story,
+        copy: note.copy,
+      }),
+    coverPrompt:
+      note.coverPrompt ||
+      makeComicPrompt({
+        itemName: note.item.name,
+        category: note.item.category,
+        story: note.story,
+        copy: note.copy,
+      }),
     status: note.status,
     createdAt: note.createdAt.toISOString(),
     updatedAt: note.updatedAt.toISOString(),

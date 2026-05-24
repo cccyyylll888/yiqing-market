@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { generateComicCoverImage } from "@/lib/ark-image";
+import { understandItemImage } from "@/lib/ark-vision";
+import { makeComicPrompt } from "@/lib/comic-cover";
 
 export const runtime = "nodejs";
 
@@ -17,12 +20,9 @@ export async function POST(request: Request) {
   const imageUrl = String(body.imageUrl ?? "").trim();
   const story = String(body.story ?? "").trim();
   const givenName = String(body.itemName ?? "").trim();
-  const category = categoryHints.includes(String(body.category))
+  const givenCategory = categoryHints.includes(String(body.category))
     ? String(body.category)
     : "未分类";
-  const itemName = givenName || inferName(category);
-  const title = makeTitle(itemName, category, story);
-  const copy = makeCopy(itemName, category, story);
 
   if (!imageUrl) {
     return NextResponse.json(
@@ -34,16 +34,54 @@ export async function POST(request: Request) {
     );
   }
 
+  const vision = await understandItemImage({
+    imageUrl,
+    story,
+    itemName: givenName,
+    category: givenCategory,
+  });
+  const itemName = givenName || vision.draft.itemName || inferName(givenCategory);
+  const category = vision.draft.category || givenCategory;
+  const finalStory =
+    story ||
+    vision.draft.story ||
+    `我还没有完全写下它的来处，但这件${itemName}已经有了被重新看见的理由。`;
+  const title = vision.draft.title || makeTitle(itemName, category, finalStory);
+  const copy = vision.draft.copy || makeCopy(itemName, category, finalStory);
+  const coverPrompt = makeComicPrompt({
+    itemName,
+    category,
+    story: finalStory,
+    copy,
+  });
+  const cover = await generateComicCoverImage({
+    prompt: coverPrompt,
+    itemName,
+    category,
+    story: finalStory,
+    copy,
+  });
+
   return NextResponse.json({
     itemName,
     category,
     title,
-    story:
-      story ||
-      `我还没有完全写下它的来处，但这件${itemName}已经有了被重新看见的理由。`,
+    story: finalStory,
     copy,
-    condition: String(body.condition ?? "").trim() || "保存完整，细节待补充",
-    message: "AI 已根据图片和已填写信息生成初稿，可继续手动修改。",
+    coverPrompt,
+    coverImageUrl: cover.coverImageUrl,
+    coverProvider: cover.provider,
+    visionProvider: vision.provider,
+    imageDescription: vision.draft.description,
+    condition:
+      String(body.condition ?? "").trim() ||
+      vision.draft.condition ||
+      "保存完整，细节待补充",
+    message:
+      vision.provider === "ark-vision" && cover.provider === "ark-seedream"
+        ? "AI 已理解图片、生成笔记初稿，并调用生图模型生成漫画封面。"
+        : "AI 已生成笔记初稿；部分模型暂不可用时已使用本地兜底。",
+    warning: [vision.error, cover.error].filter(Boolean).join("；") || undefined,
   });
 }
 

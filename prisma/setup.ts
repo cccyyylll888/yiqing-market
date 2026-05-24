@@ -42,6 +42,8 @@ const statements = [
     "title" TEXT NOT NULL,
     "story" TEXT NOT NULL,
     "copy" TEXT NOT NULL,
+    "coverImageUrl" TEXT NOT NULL DEFAULT '',
+    "coverPrompt" TEXT NOT NULL DEFAULT '',
     "status" TEXT NOT NULL DEFAULT 'PUBLISHED',
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

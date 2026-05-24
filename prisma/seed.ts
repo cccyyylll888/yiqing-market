@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { makeComicCoverImage, makeComicPrompt } from "../src/lib/comic-cover";
 
 const prisma = new PrismaClient();
 
@@ -126,6 +127,18 @@ async function main() {
             title: note.title,
             story: note.story,
             copy: note.copy,
+            coverImageUrl: makeComicCoverImage({
+              itemName: note.name,
+              category: note.category,
+              story: note.story,
+              copy: note.copy,
+            }),
+            coverPrompt: makeComicPrompt({
+              itemName: note.name,
+              category: note.category,
+              story: note.story,
+              copy: note.copy,
+            }),
             comments: {
               create: note.comments.map((body, index) => ({
                 body,

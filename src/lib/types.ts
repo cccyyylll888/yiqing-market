@@ -19,6 +19,8 @@ export type MemoryNote = {
   title: string;
   story: string;
   copy: string;
+  coverImageUrl: string;
+  coverPrompt: string;
   status: string;
   createdAt: string;
   updatedAt: string;
