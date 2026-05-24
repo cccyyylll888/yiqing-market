@@ -116,7 +116,7 @@ export function YiqingApp() {
   }, [loading, notes]);
 
   useEffect(() => {
-    if (!activeNote) {
+    if (!selectedNote) {
       return;
     }
 
@@ -126,7 +126,7 @@ export function YiqingApp() {
 
     dwellTimer.current = window.setTimeout(async () => {
       const matches = demoRecommendations.filter(
-        (item) => item.category === activeNote.item.category,
+        (item) => item.category === selectedNote.item.category,
       );
       if (matches.length > 0) {
         setRecommendations(matches);
@@ -139,7 +139,7 @@ export function YiqingApp() {
         window.clearTimeout(dwellTimer.current);
       }
     };
-  }, [activeNote]);
+  }, [selectedNote]);
 
   function flash(message: string) {
     setToast(message);
