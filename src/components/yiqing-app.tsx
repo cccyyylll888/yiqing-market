@@ -9,8 +9,6 @@ import {
   ChevronRight,
   Gift,
   Heart,
-  LogIn,
-  LogOut,
   MessageCircle,
   Package,
   PenLine,
@@ -33,24 +31,19 @@ import {
   demoRecommendations,
   initialDemoNotes,
 } from "@/lib/demo-data";
+import { makeComicCoverImage, makeComicPrompt } from "@/lib/comic-cover";
 import type {
   MeResponse,
   MemoryNote,
   NoteComment,
   RecommendationItem,
-  UserSummary,
 } from "@/lib/types";
 
 type Tab = "market" | "publish" | "me";
 type AiState = "idle" | "loading" | "ready" | "blocked";
-type PublishMode = "manual" | "ai";
-type AuthMode = "login" | "register";
-type DemoAccount = UserSummary & { password: string };
 
 const categories = ["胶片相机", "腕表", "茶器", "旧书", "饰品", "玩具", "未分类"];
 const demoStorageKey = "yiqingji-demo-notes-v1";
-const authUsersKey = "yiqingji-auth-users-v1";
-const authSessionKey = "yiqingji-auth-session-v1";
 
 const emptyPublish = {
   itemName: "",
@@ -60,18 +53,12 @@ const emptyPublish = {
   story: "",
   copy: "",
   imageUrl: "",
+  coverImageUrl: "",
+  coverPrompt: "",
 };
 
 export function YiqingApp() {
   const [activeTab, setActiveTab] = useState<Tab>("market");
-  const [demoMode, setDemoMode] = useState(false);
-  const [authMode, setAuthMode] = useState<AuthMode>("login");
-  const [currentUser, setCurrentUser] = useState<UserSummary | null>(null);
-  const [authForm, setAuthForm] = useState({
-    handle: "",
-    name: "",
-    password: "",
-  });
   const [notes, setNotes] = useState<MemoryNote[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [selectedNote, setSelectedNote] = useState<MemoryNote | null>(null);
@@ -84,7 +71,6 @@ export function YiqingApp() {
   const [showRecommendations, setShowRecommendations] = useState(false);
   const [aiState, setAiState] = useState<AiState>("idle");
   const [aiMessage, setAiMessage] = useState("");
-  const [publishMode, setPublishMode] = useState<PublishMode>("manual");
   const [publishing, setPublishing] = useState(false);
   const [publishForm, setPublishForm] = useState(emptyPublish);
   const [uploadPreview, setUploadPreview] = useState("");
@@ -94,51 +80,22 @@ export function YiqingApp() {
   const activeNote = selectedNote ?? notes[activeIndex] ?? null;
 
   async function loadMe() {
-    if (demoMode) {
-      setMe(buildDemoMe(notes, currentUser ?? defaultDemoUser));
-      return;
-    }
-
-    const response = await fetch("/api/me");
-    if (response.ok) {
-      setMe((await response.json()) as MeResponse);
-    }
+    setMe(buildDemoMe(notes, defaultDemoUser));
   }
 
   useEffect(() => {
     let cancelled = false;
 
     async function boot() {
-      const publicDemo = isPublicDemoHost();
-      const sessionUser = readSessionUser();
-      if (publicDemo) {
-        await Promise.resolve();
-        const saved = window.localStorage.getItem(demoStorageKey);
-        const demoNotes = saved
-          ? (JSON.parse(saved) as MemoryNote[])
-          : initialDemoNotes;
-
-        if (!cancelled) {
-          setDemoMode(true);
-          setCurrentUser(sessionUser);
-          setNotes(demoNotes);
-          setMe(sessionUser ? buildDemoMe(demoNotes, sessionUser) : null);
-          setLoading(false);
-        }
-        return;
-      }
-
-      const [notesResponse, meResponse] = await Promise.all([
-        fetch("/api/notes"),
-        fetch("/api/me"),
-      ]);
-      const notesData = (await notesResponse.json()) as { notes: MemoryNote[] };
-      const meData = meResponse.ok ? ((await meResponse.json()) as MeResponse) : null;
+      await Promise.resolve();
+      const saved = window.localStorage.getItem(demoStorageKey);
+      const demoNotes = saved
+        ? (JSON.parse(saved) as MemoryNote[])
+        : initialDemoNotes;
 
       if (!cancelled) {
-        setCurrentUser(sessionUser);
-        setNotes(notesData.notes);
-        setMe(meData);
+        setNotes(demoNotes);
+        setMe(buildDemoMe(demoNotes, defaultDemoUser));
         setLoading(false);
       }
     }
@@ -151,12 +108,12 @@ export function YiqingApp() {
   }, []);
 
   useEffect(() => {
-    if (!demoMode || loading) {
+    if (loading) {
       return;
     }
 
     window.localStorage.setItem(demoStorageKey, JSON.stringify(notes));
-  }, [demoMode, loading, notes]);
+  }, [loading, notes]);
 
   useEffect(() => {
     if (!activeNote) {
@@ -168,32 +125,11 @@ export function YiqingApp() {
     }
 
     dwellTimer.current = window.setTimeout(async () => {
-      if (demoMode) {
-        const matches = demoRecommendations.filter(
-          (item) => item.category === activeNote.item.category,
-        );
-        if (matches.length > 0) {
-          setRecommendations(matches);
-          setShowRecommendations(true);
-        }
-        return;
-      }
-
-      const response = await fetch("/api/events/dwell", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          noteId: activeNote.id,
-          itemCategory: activeNote.item.category,
-          durationMs: 8000,
-        }),
-      });
-      const data = (await response.json()) as {
-        triggeredRecommendation: boolean;
-        recommendations: RecommendationItem[];
-      };
-      if (data.triggeredRecommendation && data.recommendations.length > 0) {
-        setRecommendations(data.recommendations);
+      const matches = demoRecommendations.filter(
+        (item) => item.category === activeNote.item.category,
+      );
+      if (matches.length > 0) {
+        setRecommendations(matches);
         setShowRecommendations(true);
       }
     }, 8000);
@@ -203,84 +139,19 @@ export function YiqingApp() {
         window.clearTimeout(dwellTimer.current);
       }
     };
-  }, [activeNote, demoMode]);
+  }, [activeNote]);
 
   function flash(message: string) {
     setToast(message);
     window.setTimeout(() => setToast(""), 2200);
   }
 
-  function updateNote(id: string, updater: (note: MemoryNote) => MemoryNote) {
-    setNotes((current) => current.map((note) => (note.id === id ? updater(note) : note)));
-    setSelectedNote((current) => (current?.id === id ? updater(current) : current));
-  }
-
   function commitDemoNotes(nextNotes: MemoryNote[], selectedId?: string) {
     setNotes(nextNotes);
-    setMe(buildDemoMe(nextNotes, currentUser ?? defaultDemoUser));
+    setMe(buildDemoMe(nextNotes, defaultDemoUser));
     if (selectedId) {
       setSelectedNote(nextNotes.find((note) => note.id === selectedId) ?? null);
     }
-  }
-
-  function handleAuth(event: FormEvent) {
-    event.preventDefault();
-    const handle = normalizeHandle(authForm.handle);
-    const password = authForm.password.trim();
-    const name = authForm.name.trim();
-
-    if (!handle || !password || (authMode === "register" && !name)) {
-      flash("请填写完整账号信息");
-      return;
-    }
-
-    const accounts = readAccounts();
-    if (authMode === "login") {
-      const account = accounts.find(
-        (candidate) =>
-          candidate.handle === handle && candidate.password === password,
-      );
-      if (!account) {
-        flash("账号或密码不正确");
-        return;
-      }
-      signIn(account);
-      return;
-    }
-
-    if (accounts.some((account) => account.handle === handle)) {
-      flash("这个账号名已被使用");
-      return;
-    }
-
-    const account: DemoAccount = {
-      id: `user-${handle}`,
-      name,
-      handle,
-      password,
-      bio: "刚来到忆青集，正在整理自己的旧物故事。",
-      avatarUrl: `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(name)}`,
-    };
-    writeAccounts([...accounts, account]);
-    signIn(account);
-  }
-
-  function signIn(account: DemoAccount | UserSummary) {
-    const user = stripPassword(account);
-    writeSessionUser(user);
-    setCurrentUser(user);
-    setMe(demoMode ? buildDemoMe(notes, user) : me);
-    setAuthForm({ handle: "", name: "", password: "" });
-    flash(`欢迎回来，${user.name}`);
-  }
-
-  function signOut() {
-    window.localStorage.removeItem(authSessionKey);
-    setCurrentUser(null);
-    setMe(null);
-    setSelectedNote(null);
-    setActiveTab("market");
-    flash("已退出登录");
   }
 
   async function openNoteById(noteId: string) {
@@ -291,71 +162,40 @@ export function YiqingApp() {
       return;
     }
 
-    const response = await fetch(`/api/notes/${noteId}`);
-    if (!response.ok) {
-      flash("这条笔记暂时无法打开");
-      return;
-    }
-
-    const data = (await response.json()) as { note: MemoryNote };
-    setSelectedNote(data.note);
+    flash("这条笔记暂时无法打开");
   }
 
   async function toggleLike(note: MemoryNote) {
-    if (demoMode) {
-      const nextNotes = notes.map((current) => {
-        if (current.id !== note.id) {
-          return current;
-        }
-        const likedByMe = !current.likedByMe;
-        return {
-          ...current,
-          likedByMe,
-          likeCount: Math.max(0, current.likeCount + (likedByMe ? 1 : -1)),
-        };
-      });
-      commitDemoNotes(nextNotes, selectedNote?.id);
-      return;
-    }
-
-    const response = await fetch(`/api/notes/${note.id}/like`, { method: "POST" });
-    const data = (await response.json()) as { liked: boolean; likeCount: number };
-    updateNote(note.id, (current) => ({
-      ...current,
-      likedByMe: data.liked,
-      likeCount: data.likeCount,
-    }));
-    loadMe();
+    const nextNotes = notes.map((current) => {
+      if (current.id !== note.id) {
+        return current;
+      }
+      const likedByMe = !current.likedByMe;
+      return {
+        ...current,
+        likedByMe,
+        likeCount: Math.max(0, current.likeCount + (likedByMe ? 1 : -1)),
+      };
+    });
+    commitDemoNotes(nextNotes, selectedNote?.id);
   }
 
   async function toggleFavorite(note: MemoryNote) {
-    if (demoMode) {
-      const nextNotes = notes.map((current) => {
-        if (current.id !== note.id) {
-          return current;
-        }
-        const favoritedByMe = !current.favoritedByMe;
-        return {
-          ...current,
-          favoritedByMe,
-          favoriteCount: Math.max(
-            0,
-            current.favoriteCount + (favoritedByMe ? 1 : -1),
-          ),
-        };
-      });
-      commitDemoNotes(nextNotes, selectedNote?.id);
-      return;
-    }
-
-    const response = await fetch(`/api/notes/${note.id}/favorite`, { method: "POST" });
-    const data = (await response.json()) as { favorited: boolean; favoriteCount: number };
-    updateNote(note.id, (current) => ({
-      ...current,
-      favoritedByMe: data.favorited,
-      favoriteCount: data.favoriteCount,
-    }));
-    loadMe();
+    const nextNotes = notes.map((current) => {
+      if (current.id !== note.id) {
+        return current;
+      }
+      const favoritedByMe = !current.favoritedByMe;
+      return {
+        ...current,
+        favoritedByMe,
+        favoriteCount: Math.max(
+          0,
+          current.favoriteCount + (favoritedByMe ? 1 : -1),
+        ),
+      };
+    });
+    commitDemoNotes(nextNotes, selectedNote?.id);
   }
 
   async function submitComment(event: FormEvent) {
@@ -364,39 +204,19 @@ export function YiqingApp() {
       return;
     }
 
-    if (demoMode) {
-      if (!currentUser) {
-        flash("请先登录");
-        return;
-      }
-      const comment: NoteComment = {
-        id: `comment-${Date.now()}`,
-        parentId: replyTarget?.id ?? null,
-        body: commentText.trim(),
-        createdAt: new Date().toISOString(),
-        author: currentUser,
-      };
-      const nextNotes = notes.map((note) =>
-        note.id === selectedNote.id
-          ? { ...note, comments: [...note.comments, comment] }
-          : note,
-      );
-      commitDemoNotes(nextNotes, selectedNote.id);
-      setCommentText("");
-      setReplyTarget(null);
-      return;
-    }
-
-    const response = await fetch(`/api/notes/${selectedNote.id}/comments`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: commentText, parentId: replyTarget?.id }),
-    });
-    const data = (await response.json()) as { comment: NoteComment };
-    updateNote(selectedNote.id, (note) => ({
-      ...note,
-      comments: [data.comment, ...note.comments],
-    }));
+    const comment: NoteComment = {
+      id: `comment-${Date.now()}`,
+      parentId: replyTarget?.id ?? null,
+      body: commentText.trim(),
+      createdAt: new Date().toISOString(),
+      author: defaultDemoUser,
+    };
+    const nextNotes = notes.map((note) =>
+      note.id === selectedNote.id
+        ? { ...note, comments: [...note.comments, comment] }
+        : note,
+    );
+    commitDemoNotes(nextNotes, selectedNote.id);
     setCommentText("");
     setReplyTarget(null);
   }
@@ -405,165 +225,92 @@ export function YiqingApp() {
     setUploading(true);
     const localPreview = URL.createObjectURL(file);
     setUploadPreview(localPreview);
-    if (demoMode) {
-      const dataUrl = await fileToDataUrl(file);
-      setPublishForm((form) => ({ ...form, imageUrl: dataUrl }));
-      setUploading(false);
-      return;
-    }
-
-    const formData = new FormData();
-    formData.append("file", file);
-    const response = await fetch("/api/upload", { method: "POST", body: formData });
-    const data = (await response.json()) as { url?: string; error?: string };
+    const dataUrl = await fileToDataUrl(file);
+    setPublishForm((form) => ({ ...form, imageUrl: dataUrl }));
     setUploading(false);
-    if (data.url) {
-      setPublishForm((form) => ({ ...form, imageUrl: data.url! }));
-    } else {
-      flash(data.error ?? "图片上传失败");
-    }
   }
 
   async function requestAiDraft() {
     setAiState("loading");
-    if (demoMode) {
-      if (!publishForm.imageUrl) {
-        setAiState("blocked");
-        setAiMessage("请先上传物件图片，再让 AI 生成初稿。");
-        return;
-      }
-      const draft = makeClientAiDraft(publishForm);
-      setPublishForm((form) => ({ ...form, ...draft }));
-      setAiState("ready");
-      setAiMessage("AI 已根据图片和已填写信息生成初稿，可继续手动修改。");
-      return;
-    }
-
-    const response = await fetch("/api/ai/draft", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(publishForm),
-    });
-    const data = (await response.json()) as { message?: string };
-    if (!response.ok) {
+    if (!publishForm.imageUrl) {
       setAiState("blocked");
-      setAiMessage(data.message ?? "请先上传图片，再生成笔记。");
+      setAiMessage("请先上传物件图片，再让 AI 生成初稿。");
       return;
     }
-
-    const draft = data as Partial<typeof emptyPublish> & { message?: string };
-    setPublishForm((form) => ({
-      ...form,
-      itemName: draft.itemName || form.itemName,
-      category: draft.category || form.category,
-      condition: draft.condition || form.condition,
-      title: draft.title || form.title,
-      story: draft.story || form.story,
-      copy: draft.copy || form.copy,
-    }));
+    const draft = makeClientAiDraft(publishForm);
+    setPublishForm((form) => ({ ...form, ...draft }));
     setAiState("ready");
-    setAiMessage(draft.message ?? "AI 已生成初稿，可继续修改。");
+    setAiMessage("AI 已根据图片和已填写信息生成初稿，可继续手动修改。");
   }
 
   async function publishNote(event: FormEvent) {
     event.preventDefault();
     setPublishing(true);
-    if (demoMode) {
-      if (!currentUser) {
-        flash("请先登录");
-        setPublishing(false);
-        return;
-      }
-      if (
-        !publishForm.title ||
-        !publishForm.story ||
-        !publishForm.copy ||
-        !publishForm.itemName ||
-        !publishForm.imageUrl
-      ) {
-        flash("请补全图片、物件、故事和文案");
-        setPublishing(false);
-        return;
-      }
-
-      const now = new Date().toISOString();
-      const note: MemoryNote = {
-        id: `note-${Date.now()}`,
-        title: publishForm.title,
-        story: publishForm.story,
-        copy: publishForm.copy,
-        status: "PUBLISHED",
-        createdAt: now,
-        updatedAt: now,
-        item: {
-          id: `item-${Date.now()}`,
-          name: publishForm.itemName,
-          category: publishForm.category,
-          imageUrl: publishForm.imageUrl,
-          condition: publishForm.condition || null,
-        },
-        author: currentUser,
-        comments: [],
-        likeCount: 0,
-        favoriteCount: 0,
-        likedByMe: false,
-        favoritedByMe: false,
-      };
-      commitDemoNotes([note, ...notes]);
-      setActiveIndex(0);
-      setPublishForm(emptyPublish);
-      setUploadPreview("");
-      setAiState("idle");
-      setAiMessage("");
-      setPublishMode("manual");
-      setActiveTab("market");
-      setPublishing(false);
-      flash("笔记已发表到市集");
-      return;
-    }
-
-    const response = await fetch("/api/notes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(publishForm),
-    });
-    setPublishing(false);
-
-    if (!response.ok) {
+    if (
+      !publishForm.title ||
+      !publishForm.story ||
+      !publishForm.copy ||
+      !publishForm.itemName ||
+      !publishForm.imageUrl
+    ) {
       flash("请补全图片、物件、故事和文案");
+      setPublishing(false);
       return;
     }
 
-    const data = (await response.json()) as { note: MemoryNote };
-    setNotes((current) => [data.note, ...current]);
+    const now = new Date().toISOString();
+    const note: MemoryNote = {
+      id: `note-${Date.now()}`,
+      title: publishForm.title,
+      story: publishForm.story,
+      copy: publishForm.copy,
+      coverImageUrl:
+        publishForm.coverImageUrl ||
+        makeComicCoverImage({
+          itemName: publishForm.itemName,
+          category: publishForm.category,
+          story: publishForm.story,
+          copy: publishForm.copy,
+        }),
+      coverPrompt:
+        publishForm.coverPrompt ||
+        makeComicPrompt({
+          itemName: publishForm.itemName,
+          category: publishForm.category,
+          story: publishForm.story,
+          copy: publishForm.copy,
+        }),
+      status: "PUBLISHED",
+      createdAt: now,
+      updatedAt: now,
+      item: {
+        id: `item-${Date.now()}`,
+        name: publishForm.itemName,
+        category: publishForm.category,
+        imageUrl: publishForm.imageUrl,
+        condition: publishForm.condition || null,
+      },
+      author: defaultDemoUser,
+      comments: [],
+      likeCount: 0,
+      favoriteCount: 0,
+      likedByMe: false,
+      favoritedByMe: false,
+    };
+    commitDemoNotes([note, ...notes]);
     setActiveIndex(0);
     setPublishForm(emptyPublish);
     setUploadPreview("");
     setAiState("idle");
     setAiMessage("");
-    setPublishMode("manual");
     setActiveTab("market");
+    setPublishing(false);
     flash("笔记已发表到市集");
-    loadMe();
   }
 
   function renderContent() {
     if (loading) {
       return <LoadingView />;
-    }
-
-    if (!currentUser) {
-      return (
-        <AuthView
-          form={authForm}
-          mode={authMode}
-          onChange={(key, value) =>
-            setAuthForm((form) => ({ ...form, [key]: value }))
-          }
-          onModeChange={setAuthMode}
-          onSubmit={handleAuth}
-        />
-      );
     }
 
     if (selectedNote) {
@@ -594,7 +341,6 @@ export function YiqingApp() {
           aiMessage={aiMessage}
           aiState={aiState}
           form={publishForm}
-          mode={publishMode}
           preview={uploadPreview || publishForm.imageUrl}
           publishing={publishing}
           uploading={uploading}
@@ -602,7 +348,6 @@ export function YiqingApp() {
           onChange={(key, value) =>
             setPublishForm((form) => ({ ...form, [key]: value }))
           }
-          onModeChange={setPublishMode}
           onPublish={publishNote}
           onUpload={uploadFile}
         />
@@ -613,7 +358,6 @@ export function YiqingApp() {
       return (
         <MeView
           me={me}
-          onLogout={signOut}
           onOpenNote={openNoteById}
           onRefresh={loadMe}
         />
@@ -716,88 +460,6 @@ function BottomNav({
   );
 }
 
-function AuthView({
-  form,
-  mode,
-  onChange,
-  onModeChange,
-  onSubmit,
-}: {
-  form: { handle: string; name: string; password: string };
-  mode: AuthMode;
-  onChange: (key: "handle" | "name" | "password", value: string) => void;
-  onModeChange: (mode: AuthMode) => void;
-  onSubmit: (event: FormEvent) => void;
-}) {
-  const registering = mode === "register";
-
-  return (
-    <div className="flex min-h-[68vh] items-center">
-      <form
-        className="w-full space-y-4 rounded-md border border-black/10 bg-[#fffaf0] p-4 shadow-xl shadow-teal-950/10"
-        onSubmit={onSubmit}
-      >
-        <div>
-          <p className="text-sm text-[var(--muted)]">登录后再发布、点赞和评论</p>
-          <h2 className="mt-1 text-3xl font-semibold">
-            {registering ? "创建账号" : "欢迎回来"}
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-2 rounded-md border border-black/10 bg-white/55 p-1">
-          <button
-            className={`rounded px-3 py-2 text-sm font-medium ${!registering ? "bg-[var(--green)] text-white" : "text-[var(--muted)]"}`}
-            onClick={() => onModeChange("login")}
-            type="button"
-          >
-            登录
-          </button>
-          <button
-            className={`rounded px-3 py-2 text-sm font-medium ${registering ? "bg-[var(--green)] text-white" : "text-[var(--muted)]"}`}
-            onClick={() => onModeChange("register")}
-            type="button"
-          >
-            注册
-          </button>
-        </div>
-
-        {registering ? (
-          <input
-            className="field"
-            onChange={(event) => onChange("name", event.target.value)}
-            placeholder="昵称"
-            value={form.name}
-          />
-        ) : null}
-        <input
-          className="field"
-          onChange={(event) => onChange("handle", event.target.value)}
-          placeholder="账号名，例如 qing.memory"
-          value={form.handle}
-        />
-        <input
-          className="field"
-          onChange={(event) => onChange("password", event.target.value)}
-          placeholder="密码"
-          type="password"
-          value={form.password}
-        />
-
-        {!registering ? (
-          <p className="rounded-md bg-white/60 p-3 text-sm leading-6 text-[var(--muted)]">
-            演示账号：`qing.memory` / `123456`。也可以注册自己的账号。
-          </p>
-        ) : null}
-
-        <button className="primary-button" type="submit">
-          <LogIn size={18} />
-          {registering ? "注册并进入" : "登录"}
-        </button>
-      </form>
-    </div>
-  );
-}
-
 function MarketView({
   activeIndex,
   note,
@@ -837,12 +499,15 @@ function MarketView({
         <button className="block w-full text-left" onClick={onOpen} type="button">
           <div className="relative aspect-[4/5] overflow-hidden">
             <img
-              alt={note.item.name}
+              alt={`${note.item.name}漫画封面`}
               className="h-full w-full object-cover"
-              src={note.item.imageUrl}
+              src={note.coverImageUrl || note.item.imageUrl}
             />
             <div className="absolute left-3 top-3 rounded-full bg-[#fffaf0]/90 px-3 py-1 text-sm font-medium text-[var(--green)]">
               {note.item.category}
+            </div>
+            <div className="absolute bottom-3 right-3 rounded-full bg-[#153f39]/90 px-3 py-1 text-xs font-medium text-[#fffaf0]">
+              漫画封面
             </div>
           </div>
           <div className="space-y-3 p-4">
@@ -1063,26 +728,22 @@ function PublishView({
   aiMessage,
   aiState,
   form,
-  mode,
   preview,
   publishing,
   uploading,
   onAiDraft,
   onChange,
-  onModeChange,
   onPublish,
   onUpload,
 }: {
   aiMessage: string;
   aiState: AiState;
   form: typeof emptyPublish;
-  mode: PublishMode;
   preview: string;
   publishing: boolean;
   uploading: boolean;
   onAiDraft: () => void;
   onChange: (key: keyof typeof emptyPublish, value: string) => void;
-  onModeChange: (mode: PublishMode) => void;
   onPublish: (event: FormEvent) => void;
   onUpload: (file: File) => void;
 }) {
@@ -1091,23 +752,6 @@ function PublishView({
       <div>
         <p className="text-sm text-[var(--muted)]">拍下物件，写下它从哪里来</p>
         <h2 className="text-2xl font-semibold">发布笔记</h2>
-      </div>
-
-      <div className="grid grid-cols-2 rounded-md border border-black/10 bg-white/45 p-1">
-        <button
-          className={`rounded px-3 py-2 text-sm font-medium ${mode === "manual" ? "bg-[var(--green)] text-white" : "text-[var(--muted)]"}`}
-          onClick={() => onModeChange("manual")}
-          type="button"
-        >
-          手工输入
-        </button>
-        <button
-          className={`rounded px-3 py-2 text-sm font-medium ${mode === "ai" ? "bg-[var(--green)] text-white" : "text-[var(--muted)]"}`}
-          onClick={() => onModeChange("ai")}
-          type="button"
-        >
-          AI生成
-        </button>
       </div>
 
       <label className="grid aspect-[4/3] place-items-center overflow-hidden rounded-md border border-dashed border-teal-900/35 bg-white/45">
@@ -1145,31 +789,55 @@ function PublishView({
       <input className="field" onChange={(event) => onChange("title", event.target.value)} placeholder="笔记标题" value={form.title} />
       <textarea className="field min-h-28 resize-none" onChange={(event) => onChange("story", event.target.value)} placeholder="写下和这个物件有关的故事" value={form.story} />
 
-      {mode === "ai" ? (
-        <div className="rounded-md border border-black/10 bg-[#fffaf0] p-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="section-label">AI 图片理解</p>
-              <p className="text-sm leading-6 text-[var(--muted)]">
-                上传图片后，可让 AI 生成物件名称、标题、故事和文案初稿。
-              </p>
-            </div>
-            <button className="mini-button shrink-0" disabled={aiState === "loading" || uploading} onClick={onAiDraft} type="button">
-              <Wand2 size={16} />
-              {aiState === "loading" ? "生成中" : "生成"}
-            </button>
-          </div>
-          {aiMessage ? (
-            <p className={`mt-3 rounded-md border p-3 text-sm leading-6 ${
-              aiState === "blocked"
-                ? "border-amber-800/20 bg-amber-100/70 text-amber-900"
-                : "border-teal-900/15 bg-white/65 text-[var(--green)]"
-            }`}>
-              {aiMessage}
+      <div className="rounded-md border border-black/10 bg-[#fffaf0] p-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="section-label">AI 图片理解</p>
+            <p className="text-sm leading-6 text-[var(--muted)]">
+              上传真实图片后，先生成笔记文案，再生成漫画封面 prompt 和封面图。
             </p>
-          ) : null}
+          </div>
+          <button className="mini-button shrink-0" disabled={aiState === "loading" || uploading} onClick={onAiDraft} type="button">
+            <Wand2 size={16} />
+            {aiState === "loading" ? "生成中" : "生成"}
+          </button>
         </div>
-      ) : null}
+        {aiMessage ? (
+          <p className={`mt-3 rounded-md border p-3 text-sm leading-6 ${
+            aiState === "blocked"
+              ? "border-amber-800/20 bg-amber-100/70 text-amber-900"
+              : "border-teal-900/15 bg-white/65 text-[var(--green)]"
+          }`}>
+            {aiMessage}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="rounded-md border border-black/10 bg-[#fffaf0] p-3">
+        <div className="mb-3 flex items-center justify-between">
+          <p className="section-label">市集漫画封面</p>
+          <span className="rounded-full bg-white/70 px-2 py-1 text-xs text-[var(--muted)]">
+            首页展示
+          </span>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-[120px_1fr]">
+          <div className="aspect-[4/5] overflow-hidden rounded border border-black/10 bg-white/65">
+            {form.coverImageUrl ? (
+              <img alt="漫画封面预览" className="h-full w-full object-cover" src={form.coverImageUrl} />
+            ) : (
+              <div className="grid h-full place-items-center px-3 text-center text-sm text-[var(--muted)]">
+                AI 生成后显示漫画版封面
+              </div>
+            )}
+          </div>
+          <textarea
+            className="field min-h-32 resize-none bg-white/75"
+            onChange={(event) => onChange("coverPrompt", event.target.value)}
+            placeholder="漫画封面 prompt 会在 AI 生成后出现在这里，也可以手动调整"
+            value={form.coverPrompt}
+          />
+        </div>
+      </div>
 
       <div className="rounded-md border border-black/10 bg-[#fffaf0] p-3">
         <div className="mb-3 flex items-center justify-between">
@@ -1178,7 +846,7 @@ function PublishView({
         <textarea
           className="field min-h-32 resize-none bg-white/75"
           onChange={(event) => onChange("copy", event.target.value)}
-          placeholder={mode === "ai" ? "AI 生成后仍可继续修改最终文案" : "手工输入最终呈现在图片下方的文案"}
+          placeholder="AI 生成后仍可继续修改最终文案"
           value={form.copy}
         />
       </div>
@@ -1193,12 +861,10 @@ function PublishView({
 
 function MeView({
   me,
-  onLogout,
   onOpenNote,
   onRefresh,
 }: {
   me: MeResponse | null;
-  onLogout: () => void;
   onOpenNote: (noteId: string) => void;
   onRefresh: () => void;
 }) {
@@ -1215,14 +881,9 @@ function MeView({
           <p className="text-sm text-[var(--muted)]">@{me.user.handle}</p>
           <p className="mt-1 text-sm leading-5 text-[var(--ink-soft)]">{me.user.bio}</p>
         </div>
-        <div className="flex flex-col gap-2">
-          <button className="round-button" onClick={onRefresh} title="刷新" type="button">
-            <RefreshCw size={17} />
-          </button>
-          <button className="round-button" onClick={onLogout} title="退出登录" type="button">
-            <LogOut size={17} />
-          </button>
-        </div>
+        <button className="round-button" onClick={onRefresh} title="刷新" type="button">
+          <RefreshCw size={17} />
+        </button>
       </div>
 
       <div className="grid grid-cols-3 gap-2">
@@ -1378,21 +1039,6 @@ function EmptyState({ text, title }: { text: string; title: string }) {
   );
 }
 
-function isPublicDemoHost() {
-  if (typeof window === "undefined") {
-    return false;
-  }
-
-  const hostname = window.location.hostname;
-  return (
-    hostname !== "localhost" &&
-    hostname !== "127.0.0.1" &&
-    !hostname.startsWith("192.168.") &&
-    !hostname.startsWith("10.") &&
-    !hostname.endsWith(".local")
-  );
-}
-
 function fileToDataUrl(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -1413,6 +1059,18 @@ function makeClientAiDraft(form: typeof emptyPublish) {
     `${itemName}有一种旧物才有的安静感。${story.slice(0, 42)}${
       story.length > 42 ? "..." : ""
     } 如果它继续流转，希望下一位拥有者也能把这段记忆温柔接住。`;
+  const coverPrompt = makeComicPrompt({
+    itemName,
+    category: form.category || "未分类",
+    story,
+    copy,
+  });
+  const coverImageUrl = makeComicCoverImage({
+    itemName,
+    category: form.category || "未分类",
+    story,
+    copy,
+  });
 
   return {
     itemName,
@@ -1421,6 +1079,8 @@ function makeClientAiDraft(form: typeof emptyPublish) {
     title,
     story,
     copy,
+    coverImageUrl,
+    coverPrompt,
   };
 }
 
@@ -1453,74 +1113,4 @@ function makeClientTitle(itemName: string, category: string, story: string) {
     玩具: `${itemName}还记得小时候`,
   };
   return titles[category] ?? `${itemName}的下一段故事`;
-}
-
-function readAccounts(): DemoAccount[] {
-  const fallback: DemoAccount[] = [
-    {
-      ...defaultDemoUser,
-      password: "123456",
-    },
-  ];
-
-  if (typeof window === "undefined") {
-    return fallback;
-  }
-
-  const saved = window.localStorage.getItem(authUsersKey);
-  if (!saved) {
-    window.localStorage.setItem(authUsersKey, JSON.stringify(fallback));
-    return fallback;
-  }
-
-  try {
-    const parsed = JSON.parse(saved) as DemoAccount[];
-    const hasDefault = parsed.some(
-      (account) => account.handle === defaultDemoUser.handle,
-    );
-    return hasDefault ? parsed : [...fallback, ...parsed];
-  } catch {
-    window.localStorage.setItem(authUsersKey, JSON.stringify(fallback));
-    return fallback;
-  }
-}
-
-function writeAccounts(accounts: DemoAccount[]) {
-  window.localStorage.setItem(authUsersKey, JSON.stringify(accounts));
-}
-
-function readSessionUser() {
-  if (typeof window === "undefined") {
-    return null;
-  }
-
-  const saved = window.localStorage.getItem(authSessionKey);
-  if (!saved) {
-    return null;
-  }
-
-  try {
-    return JSON.parse(saved) as UserSummary;
-  } catch {
-    window.localStorage.removeItem(authSessionKey);
-    return null;
-  }
-}
-
-function writeSessionUser(user: UserSummary) {
-  window.localStorage.setItem(authSessionKey, JSON.stringify(user));
-}
-
-function stripPassword(account: DemoAccount | UserSummary): UserSummary {
-  return {
-    id: account.id,
-    name: account.name,
-    handle: account.handle,
-    bio: account.bio,
-    avatarUrl: account.avatarUrl,
-  };
-}
-
-function normalizeHandle(handle: string) {
-  return handle.trim().replace(/^@/, "").toLowerCase();
 }
